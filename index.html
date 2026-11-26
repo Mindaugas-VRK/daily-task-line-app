@@ -138,6 +138,11 @@ li.task.dragging { z-index: 5; box-shadow: var(--shadow); border-radius: 8px; }
 .chip.now { background: var(--accent-soft); color: var(--accent); }
 .chip.good { background: var(--good-soft); color: var(--good); }
 
+.chip.pct { background: linear-gradient(90deg, var(--good-soft) var(--p, 0%), var(--bg) var(--p, 0%)); }
+.pct-line { font-size: 12px; color: var(--muted); }
+.pct-line .linkbtn { font-size: 12px; padding: 0; }
+.pct-grid { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: 6px 10px; align-items: center; max-width: 360px; }
+.pct-grid input { border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); padding: 6px 8px; width: 100%; text-align: right; }
 .chip.st-custom { background: transparent; border: 1px solid var(--rule); }
 .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
@@ -393,6 +398,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   const dismissed = new Set();
   const DEFAULT_STATUSES = ["Pending", "In progress", "Blocked"];
   const STATUS_CLS = { "pending": "", "in progress": "now", "blocked": "bad" };
+  // Completion follows the status; each workspace can change the numbers in Settings.
+  const DEFAULT_PCT = { "pending": 0, "in progress": 50, "blocked": 25 };
 
   // ---------- task store (active workspace) ----------
   // Deleted tasks stay as tombstones so a deletion on one device reaches the others.
@@ -502,9 +509,13 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       const remoteScheds = Array.isArray(remote && remote.schedules) ? remote.schedules : [];
       const merged = merge(data[id].tasks, remoteTasks);
       const mergedScheds = merge(data[id].schedules, remoteScheds);
-      if (JSON.stringify(merged) !== JSON.stringify(merge(remoteTasks, [])) || JSON.stringify(mergedScheds) !== JSON.stringify(merge(remoteScheds, []))) {
-        await io.write(JSON.stringify({ app: "Daily Task Line", workspace: ws.name, tasks: merged, schedules: mergedScheds }, null, 1));
+      const remoteSet = (remote && remote.settings) || null, localSet = data[id].settings || null;
+      const settings = (remoteSet && remoteSet.updated || 0) > (localSet && localSet.updated || 0) ? remoteSet : localSet; // newer wins
+      if (JSON.stringify(merged) !== JSON.stringify(merge(remoteTasks, [])) || JSON.stringify(mergedScheds) !== JSON.stringify(merge(remoteScheds, []))
+        || JSON.stringify(settings) !== JSON.stringify(remoteSet)) {
+        await io.write(JSON.stringify({ app: "Daily Task Line", workspace: ws.name, tasks: merged, schedules: mergedScheds, ...(settings ? { settings } : {}) }, null, 1));
       }
+      if (settings && (settings.updated || 0) >= ((data[id].settings && data[id].settings.updated) || 0)) data[id].settings = settings;
       data[id].tasks = merge(data[id].tasks, merged); // keeps edits made while this ran
       data[id].schedules = merge(data[id].schedules, mergedScheds);
       data[id].syncedAt = Date.now();
@@ -851,6 +862,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   const allStatuses = () => distinct(DEFAULT_STATUSES.concat(...spaces.map((s) => live(s.id).map((t) => t.status))));
   const allFieldLabels = () => distinct([].concat(...live().map((t) => (t.fields || []).map((f) => f.label)))).sort((a, b) => a.localeCompare(b));
   const statusOf = (t) => (t.status || "").trim() || "Pending";
+  const pctMap = (ws = activeWs) => ({ ...DEFAULT_PCT, ...((data[ws] && data[ws].settings && data[ws].settings.pct) || {}) });
+  const pctOf = (t) => { if (t.done) return 100; const v = pctMap()[statusOf(t).toLowerCase()]; return v == null ? null : v; };
   const canonical = (v, list) => list.find((x) => x.toLowerCase() === v.toLowerCase()) || v;
   const filledFields = (t) => (t.fields || []).filter((f) => (f.label || "").trim() || (f.value || "").trim());
 
@@ -918,6 +931,14 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       ${isDrive ? `<p class="hint">Saved as “${esc(driveName(ws))}” in that account's Google Drive. <button type="button" class="linkbtn" data-connect>Switch account</button></p>` : ""}
       ${isFolder ? `<p class="hint">Saved in the file “${esc(ws.folder || "")}” on this computer. <button type="button" class="linkbtn" data-file-open>Choose another file</button></p>` : ""}
       ${canFile ? `<p class="hint">No file yet? <button type="button" class="linkbtn" data-file-new>Create a new file</button></p>` : ""}
+      <div class="field" id="pctSettings"><span class="label">Completion by status</span>
+        <div class="pct-grid">${allStatuses().map((st) => { const v = pctMap()[st.toLowerCase()]; return `
+          <label for="pct-${esc(st.toLowerCase().replace(/\W+/g, "-"))}">${esc(st)}</label>
+          <input type="number" min="0" max="100" step="5" id="pct-${esc(st.toLowerCase().replace(/\W+/g, "-"))}" data-pct="${esc(st.toLowerCase())}" value="${v != null ? v : ""}" placeholder="—" aria-label="${esc(st)} completion %">`; }).join("")}
+          <span>Done (archived)</span><span class="hint" style="text-align:right">100</span>
+        </div>
+        <p class="hint">Each task shows the percent of its status. Leave a box empty to show none.</p>
+      </div>
       <div class="row">${ws.id === defaultWs ? `<span class="hint">This workspace opens first.</span>` : `<button class="btn ghost" type="button" data-ws-default>Open this workspace first</button>`}</div>
       <div class="danger-zone">
         <button class="btn ghost" type="button" data-ws-delete ${spaces.length < 2 ? "disabled" : ""}>Remove workspace</button>
@@ -978,7 +999,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       list.innerHTML = open.map((t, i) => {
         const st = statusOf(t);
         const stCls = STATUS_CLS[st.toLowerCase()] ?? "st-custom";
-        const chips = `<span class="chip ${stCls}">${esc(st)}</span>` + stats[i].map((s) => `<span class="chip ${s.cls}">${esc(s.text)}</span>`).join("");
+        const pct = pctOf(t);
+        const chips = `<span class="chip ${stCls}">${esc(st)}</span>` + (pct != null ? `<span class="chip pct" style="--p:${pct}%" title="Completion, from the status">${pct}%</span>` : "") + stats[i].map((s) => `<span class="chip ${s.cls}">${esc(s.text)}</span>`).join("");
         const isOpen = openId === t.id;
         const logged = loggedMin(t), more = openActs(t).length - 1, acts = t.actions || [];
         const nLinks = linksOf(t).length;
@@ -1036,6 +1058,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
           <option value="__new">+ New status…</option>
         </select>
         <input id="ed-statusnew-${id}" data-newstatus placeholder="Type a new status, press Enter" aria-label="New status" hidden>
+        <span class="pct-line">${pctOf(t) != null ? `Completion ${pctOf(t)}%` : "No completion set for this status"} · <button type="button" class="linkbtn" data-pct-edit>Change</button></span>
       </div>
       <label class="field"><span class="label">Due date</span><input type="date" id="ed-due-${id}" data-f="due" value="${esc(t.due || "")}"></label>
       ${nextActionHTML(t)}
@@ -1254,6 +1277,13 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       return;
     }
     if (e.target.closest("[data-wladd]")) { logWork(id); return; }
+    if (e.target.closest("[data-pct-edit]")) {
+      const t = live().find((x) => x.id === id);
+      settingsOpen = true; render();
+      $("pctSettings")?.scrollIntoView({ block: "center", behavior: "smooth" });
+      document.querySelector(`[data-pct="${CSS.escape(statusOf(t).toLowerCase())}"]`)?.focus({ preventScroll: true });
+      return;
+    }
     const go = e.target.closest("[data-goto]");
     if (go) { gotoTask(go.dataset.goto); return; }
     const ldel = e.target.closest("[data-lkdel]");
@@ -1577,6 +1607,16 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     await renameRemote(ws);
   });
   $("settings").addEventListener("change", (e) => {
+    const key = e.target.dataset.pct;
+    if (key !== undefined) {
+      const raw = e.target.value.trim(), d = data[activeWs];
+      const pct = { ...((d.settings && d.settings.pct) || {}) };
+      pct[key] = raw === "" ? null : Math.max(0, Math.min(100, Math.round(Number(raw)) || 0));
+      d.settings = { ...(d.settings || {}), pct, updated: Date.now() };
+      saveData(activeWs); render();
+      if (synced(activeWs)) scheduleSync(activeWs);
+      return;
+    }
     if (e.target.name !== "storage") return;
     const ws = wsById(activeWs);
     const keep = () => { e.target.checked = false; $({ local: "stLocal", gdrive: "stDrive", folder: "stFolder" }[ws.storage] || "stLocal").checked = true; };
