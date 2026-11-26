@@ -96,14 +96,16 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .rem.now .dot { animation: none; } }
 
 /* Add */
-form.add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto auto; gap: 6px; align-items: center; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; padding: 6px; }
+form.add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto auto; gap: 6px; align-items: center; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; padding: 6px; }
 form.add input { min-width: 0; width: 100%; border: 0; background: transparent; padding: 10px; font-size: 16px; }
-form.add .f-topic { border-right: 1px solid var(--rule); border-radius: 0; }
+form.add .f-topic, form.add .f-acct { border-right: 1px solid var(--rule); border-radius: 0; }
 form.add .f-due { border-left: 1px solid var(--rule); border-radius: 0; font-family: var(--f-mono); font-size: 14px; color: var(--muted); width: auto; }
 @media (max-width: 560px) {
-  form.add { grid-template-columns: minmax(0, 1fr) auto; }
+  form.add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   form.add .f-title { grid-column: 1 / -1; grid-row: 1; border-bottom: 1px solid var(--rule); }
-  form.add .f-topic { grid-column: 1 / -1; border-right: 0; border-bottom: 1px solid var(--rule); }
+  form.add .f-acct { border-bottom: 1px solid var(--rule); }
+  form.add .f-topic { border-right: 0; border-bottom: 1px solid var(--rule); }
+  form.add .btn { justify-self: end; }
   form.add .f-due { border-left: 0; }
 }
 form.add input:focus { outline: none; }
@@ -145,7 +147,10 @@ li.task.dragging { z-index: 5; box-shadow: var(--shadow); border-radius: 8px; }
 .pct-grid input { border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); padding: 6px 8px; width: 100%; text-align: right; }
 .chip.st-custom { background: transparent; border: 1px solid var(--rule); }
 .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
-.filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.filters { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.filters .frow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.filters .frow > .label { min-width: 64px; }
+.tag.acct { color: var(--ink); background: transparent; border: 1px solid var(--rule); text-transform: none; letter-spacing: 0; font-size: 12px; padding: 0 6px; }
 .filters button { border: 1px solid var(--rule); background: transparent; border-radius: 999px; padding: 3px 10px; font-size: 13px; color: var(--muted); }
 .filters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--paper); }
 .field select { border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); padding: 8px 10px; width: 100%; min-width: 0; }
@@ -324,6 +329,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   <div class="reminders" id="reminders" aria-live="polite"></div>
 
   <form class="add" id="addForm" autocomplete="off">
+    <input id="newAccount" class="f-acct" list="accountList" placeholder="Account" aria-label="Account">
     <input id="newTopic" class="f-topic" list="topicList" placeholder="Category" aria-label="Category">
     <input id="newTitle" class="f-title" placeholder="Task name" aria-label="Task name">
     <input id="newDue" class="f-due" type="date" aria-label="Due date" title="Due date">
@@ -336,6 +342,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     <ol class="tasks" id="list"></ol>
   </section>
   <datalist id="topicList"></datalist>
+  <datalist id="accountList"></datalist>
   <datalist id="fieldLabels"></datalist>
 
   <details class="archive" id="sched">
@@ -391,6 +398,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
   let openId = null;
   let topicFilter = null;
+  let accountFilter = null;
   let dragging = null;
   let pendingRender = false;
   let settingsOpen = false;
@@ -835,7 +843,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       const acts = x.time || x.naNote ? [{ id: "a0", date: x.time ? occ : "", from: x.time || "", note: x.naNote || "", done: false }] : [];
       if (list) (x.desc || "").split("\n").map((l) => l.trim()).filter(Boolean).forEach((note, i) => acts.push({ id: `a${i + 1}`, date: "", from: "", note, done: false }));
       made.push({
-        id, scheduleId: x.id, title: x.title, topic: x.topic || "", status: "Pending", desc: list ? "" : x.desc || "",
+        id, scheduleId: x.id, title: x.title, topic: x.topic || "", account: x.account || "", status: "Pending", desc: list ? "" : x.desc || "",
         due: x.dueDays === "" || x.dueDays == null ? "" : ymd(addDays(last, Number(x.dueDays) || 0)),
         ...withActions(acts), fields: [],
         order: order++, done: false, doneAt: 0, created: last.getTime(), updated: last.getTime(),
@@ -851,7 +859,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   // ---------- derived lists ----------
   const openTasks = (ws) => live(ws).filter((t) => !t.done).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const doneTasks = () => live().filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  const visibleOpen = () => openTasks().filter((t) => !topicFilter || (t.topic || "").toLowerCase() === topicFilter.toLowerCase());
+  const same = (a, b) => (a || "").toLowerCase() === (b || "").toLowerCase();
+  const visibleOpen = () => openTasks().filter((t) => (!topicFilter || same(t.topic, topicFilter)) && (!accountFilter || same(t.account, accountFilter)));
   // Categories, statuses and field names are remembered from saved tasks, archived ones included.
   function distinct(values) {
     const seen = new Map();
@@ -859,6 +868,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     return [...seen.values()];
   }
   const allTopics = () => distinct(live().map((t) => t.topic)).sort((a, b) => a.localeCompare(b));
+  const allAccounts = () => distinct(live().map((t) => t.account)).sort((a, b) => a.localeCompare(b));
+  const tagsHTML = (t) => (t.account ? `<span class="tag acct" title="Account">${esc(t.account)}</span>` : "") + (t.topic ? `<span class="tag">${esc(t.topic)}</span>` : "");
   const allStatuses = () => distinct(DEFAULT_STATUSES.concat(...spaces.map((s) => live(s.id).map((t) => t.status))));
   const allFieldLabels = () => distinct([].concat(...live().map((t) => (t.fields || []).map((f) => f.label)))).sort((a, b) => a.localeCompare(b));
   const statusOf = (t) => (t.status || "").trim() || "Pending";
@@ -976,9 +987,14 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     if (topicFilter && !topics.some((x) => x.toLowerCase() === topicFilter.toLowerCase())) topicFilter = null;
     $("topicList").innerHTML = topics.map((x) => `<option value="${esc(x)}"></option>`).join("");
     $("fieldLabels").innerHTML = allFieldLabels().map((x) => `<option value="${esc(x)}"></option>`).join("");
-    $("filters").hidden = !topics.length;
-    $("filters").innerHTML = `<button type="button" data-topic="" aria-pressed="${!topicFilter}">All</button>` +
-      topics.map((x) => `<button type="button" data-topic="${esc(x)}" aria-pressed="${topicFilter === x}">${esc(x)}</button>`).join("");
+    const accounts = allAccounts();
+    if (accountFilter && !accounts.some((x) => same(x, accountFilter))) accountFilter = null;
+    $("accountList").innerHTML = accounts.map((x) => `<option value="${esc(x)}"></option>`).join("");
+    const both = topics.length && accounts.length;
+    const frow = (key, label, items, cur) => items.length ? `<div class="frow">${both ? `<span class="label">${label}</span>` : ""}<button type="button" data-${key}="" aria-pressed="${!cur}">All</button>` +
+      items.map((x) => `<button type="button" data-${key}="${esc(x)}" aria-pressed="${cur === x}">${esc(x)}</button>`).join("") + `</div>` : "";
+    $("filters").hidden = !topics.length && !accounts.length;
+    $("filters").innerHTML = frow("account", "Account", accounts, accountFilter) + frow("topic", "Category", topics, topicFilter);
 
     const rems = [];
     allOpen.forEach((t, i) => allStats[i].forEach((s) => { if (s.rem && !dismissed.has(t.id + s.level)) rems.push({ t, s }); }));
@@ -992,8 +1008,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     const open = visibleOpen();
     const stats = open.map((t) => status(t, now));
     if (!open.length) {
-      list.innerHTML = topicFilter
-        ? `<li class="empty"><strong>No open tasks for ${esc(topicFilter)}</strong>Tasks you add now get this category. Choose All to see everything.</li>`
+      list.innerHTML = topicFilter || accountFilter
+        ? `<li class="empty"><strong>No open tasks for ${esc([accountFilter, topicFilter].filter(Boolean).join(" · "))}</strong>Tasks you add now get this ${accountFilter && topicFilter ? "account and category" : accountFilter ? "account" : "category"}. Choose All to see everything.</li>`
         : `<li class="empty"><strong>Nothing on the line</strong>Fill in a category, task name and due date above, then press Enter. Click any line to add a status, next-action window, notes and your own fields.</li>`;
     } else {
       list.innerHTML = open.map((t, i) => {
@@ -1011,7 +1027,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
             <span class="rank">${i + 1}</span>
             <input class="check" type="checkbox" id="chk-${esc(t.id)}" aria-label="Mark ${esc(t.title)} done">
             <div class="body" role="button" tabindex="0" aria-expanded="${isOpen}">
-              <div class="title">${t.topic ? `<span class="tag">${esc(t.topic)}</span>` : ""}${esc(t.title)}${t.scheduleId ? `<span class="rep" title="Made by a schedule">↻</span>` : ""}</div>
+              <div class="title">${tagsHTML(t)}${esc(t.title)}${t.scheduleId ? `<span class="rep" title="Made by a schedule">↻</span>` : ""}</div>
               ${sub && !isOpen ? `<div class="desc">${esc(sub)}</div>` : ""}
             </div>
             <div class="chips">${chips}</div>
@@ -1027,7 +1043,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     $("archList").innerHTML = done.length ? done.map((t) => `
       <div class="arch" data-id="${esc(t.id)}">
         <input class="check" type="checkbox" checked id="arch-${esc(t.id)}" aria-label="Restore ${esc(t.title)}">
-        <div style="min-width:0"><div class="title">${t.topic ? `<span class="tag">${esc(t.topic)}</span>` : ""}${esc(t.title)}</div><div class="when">Done ${t.doneAt ? esc(new Date(t.doneAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })) : ""}${loggedMin(t) ? " · ⏱ " + fmtDur(loggedMin(t)) : ""}</div></div>
+        <div style="min-width:0"><div class="title">${tagsHTML(t)}${esc(t.title)}</div><div class="when">Done ${t.doneAt ? esc(new Date(t.doneAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })) : ""}${loggedMin(t) ? " · ⏱ " + fmtDur(loggedMin(t)) : ""}</div></div>
         <div class="ops"><button class="btn ghost" type="button" data-restore>Restore</button><button class="btn ghost" type="button" data-delete>Delete</button></div>
       </div>`).join("") : `<div class="empty">Tick a task's box and it moves here.</div>`;
 
@@ -1051,6 +1067,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       </div>`).join("");
     return `<div class="editor">
       <label class="field full"><span class="label">Task</span><input id="ed-title-${id}" data-f="title" value="${esc(t.title)}"></label>
+      <label class="field"><span class="label">Account</span><input id="ed-account-${id}" data-f="account" list="accountList" value="${esc(t.account || "")}" placeholder="Account"></label>
       <label class="field"><span class="label">Category</span><input id="ed-topic-${id}" data-f="topic" list="topicList" value="${esc(t.topic || "")}" placeholder="Category"></label>
       <div class="field"><label class="label" for="ed-status-${id}">Status</label>
         <select id="ed-status-${id}" data-f="status">
@@ -1115,7 +1132,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     const others = live().filter((x) => x.id !== t.id && !linked.has(x.id)).sort((a, b) => a.done - b.done || a.title.localeCompare(b.title));
     const row = (l) => l.other
       ? `<li class="lk${l.other.done ? " done" : ""}" data-lk="${esc(l.id)}" data-owner="${esc(l.owner)}"><span class="lk-ico" aria-hidden="true">↔</span>
-          <span><button type="button" class="lk-go" data-goto="${esc(l.other.id)}">${esc(l.other.title)}</button><small>${esc([l.other.topic, l.other.done && "done"].filter(Boolean).join(" · "))}</small></span>
+          <span><button type="button" class="lk-go" data-goto="${esc(l.other.id)}">${esc(l.other.title)}</button><small>${esc([l.other.account, l.other.topic, l.other.done && "done"].filter(Boolean).join(" · "))}</small></span>
           <button type="button" data-lkdel aria-label="Unlink ${esc(l.other.title)}">×</button></li>`
       : `<li class="lk" data-lk="${esc(l.id)}" data-owner="${esc(l.owner)}"><span class="lk-ico" aria-hidden="true">🔗</span>
           <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.name || linkName(l.url))}</a>
@@ -1123,7 +1140,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     return `<div class="field full"><span class="label">Links</span>
         ${links.length ? `<ul class="cl">${links.map(row).join("")}</ul>` : ""}
         <input id="lk-in-${id}" data-lkin list="lk-opts-${id}" placeholder="Type a task name or paste a link, then Enter" aria-label="Link a task or web page">
-        <datalist id="lk-opts-${id}">${others.map((x) => `<option value="${esc(x.title)}">${esc([x.topic, x.done && "done"].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>
+        <datalist id="lk-opts-${id}">${others.map((x) => `<option value="${esc(x.title)}">${esc([x.account, x.topic, x.done && "done"].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>
       </div>`;
   }
   // One field, like Jira: a task's name links that task, anything that looks like an address becomes a web link.
@@ -1151,7 +1168,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       row?.scrollIntoView({ block: "center", behavior: "smooth" }); row?.classList.add("flash");
       return;
     }
-    if (topicFilter && (x.topic || "").toLowerCase() !== topicFilter.toLowerCase()) topicFilter = null;
+    if (topicFilter && !same(x.topic, topicFilter)) topicFilter = null;
+    if (accountFilter && !same(x.account, accountFilter)) accountFilter = null;
     openId = tid; render();
     const li = document.querySelector(`li.task[data-id="${CSS.escape(tid)}"]`);
     li?.scrollIntoView({ block: "start", behavior: "smooth" }); li?.classList.add("flash");
@@ -1193,10 +1211,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     if (!title) { $("newTitle").focus(); return; }
     const rawTopic = $("newTopic").value.trim();
     const topic = rawTopic ? canonical(rawTopic, allTopics()) : "";
+    const rawAccount = $("newAccount").value.trim();
+    const account = rawAccount ? canonical(rawAccount, allAccounts()) : "";
     const open = openTasks();
     const order = open.length ? (open[open.length - 1].order ?? 0) + 1 : 1;
-    store.put({ id: uid(), title, topic, status: "Pending", desc: "", due: $("newDue").value, actions: [], naDate: "", naFrom: "", naNote: "", fields: [], order, done: false, doneAt: 0, created: Date.now() });
-    // keep the category so several tasks for one area go in quickly
+    store.put({ id: uid(), title, topic, account, status: "Pending", desc: "", due: $("newDue").value, actions: [], naDate: "", naFrom: "", naNote: "", fields: [], order, done: false, doneAt: 0, created: Date.now() });
+    // keep the account and category so several tasks for one area go in quickly
     $("newTitle").value = ""; $("newDue").value = "";
     $("newTitle").focus();
   });
@@ -1261,6 +1281,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       let v = tg.value;
       if (f === "title") { v = v.trim(); if (!v) { tg.value = live().find((x) => x.id === id)?.title || ""; return; } }
       if (f === "topic") { v = v.trim(); v = v && canonical(v, allTopics()); }
+      if (f === "account") { v = v.trim(); v = v && canonical(v, allAccounts()); }
       store.patch(id, { [f]: v });
     }
   });
@@ -1378,9 +1399,10 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     if (e.target.classList.contains("check") && !e.target.checked) restore(e.target.closest(".arch").dataset.id);
   });
   $("filters").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-topic]"); if (!b) return;
-    topicFilter = b.dataset.topic || null; openId = null;
-    $("newTopic").value = topicFilter || "";
+    const b = e.target.closest("[data-topic], [data-account]"); if (!b) return;
+    openId = null;
+    if ("account" in b.dataset) { accountFilter = b.dataset.account || null; $("newAccount").value = accountFilter || ""; }
+    else { topicFilter = b.dataset.topic || null; $("newTopic").value = topicFilter || ""; }
     render();
   });
   $("reminders").addEventListener("click", (e) => {
@@ -1451,7 +1473,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     $("schedList").innerHTML = head + (list.length ? list.map(({ x, next }) => `
       <div class="arch" data-sid="${esc(x.id)}">
         <span class="sched-ico" aria-hidden="true">↻</span>
-        <div style="min-width:0"><div class="title" style="text-decoration:none;color:var(--ink)">${x.topic ? `<span class="tag">${esc(x.topic)}</span>` : ""}${esc(x.title)}</div>
+        <div style="min-width:0"><div class="title" style="text-decoration:none;color:var(--ink)">${tagsHTML(x)}${esc(x.title)}</div>
           <div class="when">${esc(describeSchedule(x))} · ${next ? "Next: " + esc(fmtDate(ymd(next))) : "No more dates"}</div></div>
         <div class="ops"><button class="btn ghost" type="button" data-sedit>Edit</button><button class="btn ghost" type="button" data-sdel>Delete</button></div>
       </div>`).join("") : `<div class="empty">Nothing scheduled. Use <b>+ New schedule</b> for a task that should appear on a set day, for example on the 1st of every month.</div>`);
@@ -1469,6 +1491,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       <h3>${x.id ? "Edit schedule" : "New schedule"}</h3>
       <div class="sf">
         <label class="field full"><span class="label">Task name</span><input id="sfTitle" value="${esc(x.title || "")}" placeholder="e.g. Fill in employees' hours"></label>
+        <label class="field"><span class="label">Account</span><input id="sfAccount" list="accountList" value="${esc(x.account || "")}" placeholder="Account"></label>
         <label class="field"><span class="label">Category</span><input id="sfTopic" list="topicList" value="${esc(x.topic || "")}" placeholder="Category"></label>
         <label class="field"><span class="label">First date</span><input type="date" id="sfStart" value="${esc(x.start)}"></label>
         <label class="field"><span class="label">Repeat</span><select id="sfRepeat">
@@ -1502,7 +1525,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     const v = (id) => $(id).value;
     const repeat = v("sfRepeat"), ends = v("sfEnds"), rep = repeat !== "none";
     return {
-      title: v("sfTitle").trim(), topic: v("sfTopic").trim(), start: v("sfStart"), repeat,
+      title: v("sfTitle").trim(), topic: v("sfTopic").trim(), account: v("sfAccount").trim(), start: v("sfStart"), repeat,
       every: Math.max(1, parseInt(v("sfEvery"), 10) || 1),
       weekdays: repeat === "weekly" ? [...document.querySelectorAll('#schedForm [name="sfDay"]:checked')].map((c) => Number(c.value)) : [],
       monthly: (document.querySelector('#schedForm [name="sfMonthly"]:checked') || {}).value || "day",
@@ -1549,6 +1572,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     if (!f.title) { $("sfTitle").focus(); return; }
     if (!f.start) { $("sfStart").focus(); return; }
     if (f.topic) f.topic = canonical(f.topic, allTopics());
+    if (f.account) f.account = canonical(f.account, allAccounts());
     const prev = schedEdit !== "new" ? liveSchedules().find((x) => x.id === schedEdit) : null;
     // Saving re-checks from the first date; ids keep already-made tasks from coming back twice.
     const x = { ...(prev || {}), ...f, id: prev ? prev.id : uid(), lastRun: "" };
@@ -1562,8 +1586,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
   // ---------- workspaces ----------
   function switchSpace(id) {
-    activeWs = id; topicFilter = null; openId = null; wsEdit = null; schedEdit = null;
-    $("newTopic").value = "";
+    activeWs = id; topicFilter = null; accountFilter = null; openId = null; wsEdit = null; schedEdit = null;
+    $("newTopic").value = ""; $("newAccount").value = "";
     render();
     syncWs(id);
   }
@@ -1671,7 +1695,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
         const key = `${ws.id}:${t.id}:${s.level}`;
         if (sent[key]) return;
         sent[key] = today;
-        const title = (t.topic ? `[${t.topic}] ` : "") + t.title;
+        const pre = [t.account, t.topic].filter(Boolean).join(" · ");
+        const title = (pre ? `[${pre}] ` : "") + t.title;
         const opts = { body: `${ws.name}: ${s.rem}`, tag: key, icon: "icon-192.png" };
         if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then((r) => r.showNotification(title, opts)).catch(() => {});
         else try { new Notification(title, opts); } catch (e) {}
